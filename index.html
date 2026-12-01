@@ -22,6 +22,9 @@
 
 <video id="video" playsinline muted></video>
 <button class="sec" id="btnCam" type="button">Iniciar cámara</button>
+<button id="btnFoto" type="button">Tomar foto del código</button>
+<input id="foto" type="file" accept="image/*" capture="environment" hidden>
+<p style="font-size:14px;color:#555;margin:6px 0 0">Si la cámara en vivo no abre, usa "Tomar foto del código": se abre la cámara del teléfono.</p>
 
 <label for="codigo">Código leído</label>
 <input id="codigo" inputmode="numeric" placeholder="Escanea o escribe el código">
@@ -120,6 +123,26 @@
       $('btnCam').textContent = 'Detener cámara';
     } catch (e) {
       estado(mensajeCamara(e), 'err');
+    }
+  };
+
+  // Alternativa: foto con la cámara nativa del teléfono (no necesita permiso en vivo)
+  $('btnFoto').onclick = () => $('foto').click();
+  $('foto').onchange = async (ev) => {
+    const archivo = ev.target.files[0];
+    if (!archivo) return;
+    estado('Leyendo la foto...');
+    const url = URL.createObjectURL(archivo);
+    try {
+      const r = await lector.decodeFromImageUrl(url);
+      $('codigo').value = r.getText();
+      $('formato').value = r.getBarcodeFormat() === ZXing.BarcodeFormat.EAN_13 ? 'EAN-13' : 'Code 128';
+      estado('Código leído de la foto', 'ok');
+    } catch (e) {
+      estado('No se pudo leer el código de la foto. Acércate, enfoca bien y vuelve a intentar, o escríbelo a mano.', 'err');
+    } finally {
+      URL.revokeObjectURL(url);
+      ev.target.value = '';
     }
   };
 
