@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Escáner de códigos</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; margin: 0; padding: 12px; background: #f4f4f4; color: #222; }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  video { width: 100%; max-height: 45vh; background: #000; border-radius: 8px; }
+  label { display: block; margin-top: 10px; font-weight: 600; }
+  input, select, textarea { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border: 1px solid #bbb; border-radius: 6px; margin-top: 4px; background: #fff; }
+  button { width: 100%; padding: 14px; font-size: 17px; border: 0; border-radius: 8px; margin-top: 12px; background: #1a73e8; color: #fff; }
+  button.sec { background: #666; }
+  #estado { margin-top: 10px; font-size: 15px; min-height: 20px; }
+  .ok { color: #137333; }
+  .err { color: #b3261e; }
+</style>
+</head>
+<body>
+<h1>Escáner de códigos</h1>
+
+<video id="video" playsinline muted></video>
+<button class="sec" id="btnCam" type="button">Iniciar cámara</button>
+
+<label for="codigo">Código leído</label>
+<input id="codigo" inputmode="numeric" placeholder="Escanea o escribe el código">
+
+<label for="formato">Formato</label>
+<input id="formato" readonly placeholder="EAN-13 o Code 128">
+
+<label for="tipo">Tipo</label>
+<select id="tipo">
+  <option value="Bodega">Bodega</option>
+  <option value="Medidor">Medidor</option>
+</select>
+
+<label for="cantidad">Cantidad o lectura</label>
+<input id="cantidad" inputmode="decimal">
+
+<label for="usuario">Usuario</label>
+<input id="usuario">
+
+<label for="notas">Notas</label>
+<textarea id="notas" rows="2"></textarea>
+
+<button id="btnGuardar" type="button">Guardar</button>
+<div id="estado"></div>
+
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+  // Configuración del envío a la hoja
+  const URL_SCRIPT = 'https://script.google.com/macros/s/AKfycbxolJkfe8OzNHNjw0gcbulD45vnztizQ5XXX8mD5tAs5HYawZAUk3_gTaqReKvNMPgt/exec';
+  const TOKEN = 'mctt-Qx7vN2pL9wR4tK8zB3hY6sF1';
+  const HOJA = 'Escaneos';
+
+  const $ = (id) => document.getElementById(id);
+
+  function estado(msg, clase) {
+    $('estado').textContent = msg;
+    $('estado').className = clase || '';
+  }
+
+  function detectarFormato(texto) {
+    return /^\d{13}$/.test(texto) ? 'EAN-13' : 'Code 128';
+  }
+
+  // Lector: solo EAN-13 y Code 128
+  const pistas = new Map();
+  pistas.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+    ZXing.BarcodeFormat.EAN_13,
+    ZXing.BarcodeFormat.CODE_128
+  ]);
+  const lector = new ZXing.BrowserMultiFormatReader(pistas);
+  let controles = null;
+
+  // Elige la cámara trasera si existe (Android e iPhone)
+  async function camaraTrasera() {
+    const dispositivos = await ZXing.BrowserCodeReader.listVideoInputDevices();
+    const trasera = dispositivos.find(d => /back|rear|environment|trás|trasera/i.test(d.label));
+    return (trasera || dispositivos[dispositivos.length - 1] || {}).deviceId;
+  }
+
+  $('btnCam').onclick = async () => {
+    if (controles) {
+      controles.stop();
+      controles = null;
+      $('btnCam').textContent = 'Iniciar cámara';
+      return;
+    }
+    try {
+      const id = await camaraTrasera();
+      controles = await lector.decodeFromVideoDevice(id, 'video', (resultado) => {
+        if (resultado) {
+          const texto = resultado.getText();
+          $('codigo').value = texto;
+          $('formato').value = resultado.getBarcodeFormat() === ZXing.BarcodeFormat.EAN_13 ? 'EAN-13' : 'Code 128';
+          estado('Código leído', 'ok');
+          if (navigator.vibrate) navigator.vibrate(100);
+        }
+      });
+      $('btnCam').textContent = 'Detener cámara';
+    } catch (e) {
+      estado('No se pudo abrir la cámara: ' + e, 'err');
+    }
+  };
+
+  $('codigo').addEventListener('input', () => {
+    const v = $('codigo').value.trim();
+    $('formato').value = v ? detectarFormato(v) : '';
+  });
+
+  function limpiarLectura() {
+    $('codigo').value = '';
+    $('formato').value = '';
+    $('cantidad').value = '';
+    $('notas').value = '';
+  }
+
+  $('btnGuardar').onclick = async () => {
+    const codigo = $('codigo').value.trim();
+    if (!codigo) {
+      estado('Falta el código', 'err');
+      return;
+    }
+    const datos = {
+      token: TOKEN,
+      hoja: HOJA,
+      tipo: $('tipo').value,
+      codigo: codigo,
+      formato: $('formato').value || detectarFormato(codigo),
+      cantidad: $('cantidad').value.trim(),
+      usuario: $('usuario').value.trim(),
+      notas: $('notas').value.trim()
+    };
+
+    estado('Guardando...');
+    $('btnGuardar').disabled = true;
+    try {
+      // text/plain evita la comprobación previa (preflight) de CORS
+      const r = await fetch(URL_SCRIPT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(datos)
+      });
+      const j = await r.json();
+      if (j.ok) {
+        estado('Guardado en la hoja', 'ok');
+        limpiarLectura();
+      } else {
+        estado('El servidor rechazó el envío: ' + (j.error || ''), 'err');
+      }
+    } catch (e) {
+      // Si el navegador bloquea la respuesta, el envío puede haber llegado igual
+      try {
+        await fetch(URL_SCRIPT, { method: 'POST', mode: 'no-cors', body: JSON.stringify(datos) });
+        estado('Enviado. Revisa la hoja para confirmar.', 'ok');
+        limpiarLectura();
+      } catch (e2) {
+        estado('Error de red: ' + e2, 'err');
+      }
+    } finally {
+      $('btnGuardar').disabled = false;
+    }
+  };
+</script>
+</body>
+</html>
